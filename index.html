@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>蓝色粒子圣诞树</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #030814; }
+  #app { width: 100%; height: 100%; }
+  canvas { display: block; }
+
+  .panel {
+    position: fixed; top: 18px; left: 18px; z-index: 10;
+    color: #cfe6ff; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: rgba(10, 25, 55, .45); border: 1px solid rgba(120, 180, 255, .25);
+    border-radius: 14px; padding: 14px 16px; backdrop-filter: blur(8px);
+    max-width: 260px;
+  }
+  .panel h1 { font-size: 16px; font-weight: 600; letter-spacing: 1px; margin-bottom: 6px; }
+  .panel p { font-size: 12px; line-height: 1.7; color: #9db9e0; }
+  .panel .btn {
+    margin-top: 10px; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; color: #eaf4ff; background: linear-gradient(135deg, #2563eb, #38bdf8);
+    border: none; border-radius: 999px; padding: 8px 14px; cursor: pointer;
+  }
+  .panel .btn:active { transform: scale(.97); }
+  .hint { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    color: #7f9cc9; font-size: 12px; font-family: -apple-system, "PingFang SC", sans-serif;
+    letter-spacing: .5px; z-index: 10; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div class="panel">
+  <h1>✦ 蓝色粒子圣诞树</h1>
+  <p>拖拽旋转 · 滚轮缩放<br />蓝色光浪自下而上循环爬升</p>
+  <button class="btn" id="musicBtn">♪ 选择本地背景音乐</button>
+  <p style="margin-top:8px;">把《Dans ma love story》mp3 选中即可播放；未选则无声。</p>
+</div>
+<div class="hint">Merry Christmas · Blue Night</div>
+
+<input type="file" id="audioFile" accept="audio/*" hidden />
+<audio id="bgm" loop></audio>
+
+<script src="https://fastly.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://fastly.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const app = document.getElementById('app');
+
+  // ---------- 基础场景 ----------
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x030814);
+  scene.fog = new THREE.FogExp2(0x030814, 0.045);
+
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 200);
+  camera.position.set(0, 3.2, 11);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  app.appendChild(renderer.domElement);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.8;
+  controls.minDistance = 5;
+  controls.maxDistance = 22;
+  controls.maxPolarAngle = Math.PI * 0.92;
+
+  // ---------- 柔和光点纹理 ----------
+  function makeSprite() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(180,220,255,.85)');
+    g.addColorStop(0.6, 'rgba(90,150,255,.35)');
+    g.addColorStop(1, 'rgba(0,60,180,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    return tex;
+  }
+  const spriteTex = makeSprite();
+
+  // ---------- 圣诞树粒子 ----------
+  const TREE_HEIGHT = 6;
+  const TREE_RADIUS = 2.6;
+  const COUNT = 6500;
+
+  const positions = new Float32Array(COUNT * 3);
+  const colors = new Float32Array(COUNT * 3);
+  const baseColors = new Float32Array(COUNT * 3);
+  const phase = new Float32Array(COUNT);   // 沿高度的相位
+  const flicker = new Float32Array(COUNT); // 闪烁随机
+  const radiusJitter = new Float32Array(COUNT);
+
+  const cBottom = new THREE.Color(0x1e3a8a); // 深蓝
+  const cMid    = new THREE.Color(0x3b82f6); // 蓝
+  const cTop    = new THREE.Color(0xbfe3ff); // 亮蓝
+  const cCyan   = new THREE.Color(0x22d3ee); // 点缀青
+
+  for (let i = 0; i < COUNT; i++) {
+    // y 从上到下均匀，偏向底部更密
+    const t = Math.pow(Math.random(), 0.75); // 0 顶 → 1 底
+    const y = TREE_HEIGHT * (1 - t);
+    const rAt = TREE_RADIUS * (y / TREE_HEIGHT); // 越往上越细
+    const ang = Math.random() * Math.PI * 2;
+    const r = rAt * (0.35 + 0.65 * Math.random());
+    const x = Math.cos(ang) * r;
+    const z = Math.sin(ang) * r;
+
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
+
+    // 基础颜色按高度渐变
+    const col = new THREE.Color();
+    if (t < 0.5) col.lerpColors(cTop, cMid, t * 2);
+    else col.lerpColors(cMid, cBottom, (t - 0.5) * 2);
+    if (Math.random() < 0.12) col.lerp(cCyan, 0.55);
+
+    baseColors[i * 3] = col.r;
+    baseColors[i * 3 + 1] = col.g;
+    baseColors[i * 3 + 2] = col.b;
+
+    phase[i] = t;
+    flicker[i] = Math.random() * Math.PI * 2;
+    radiusJitter[i] = Math.random();
+  }
+
+  const treeGeo = new THREE.BufferGeometry();
+  treeGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  treeGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const treeMat = new THREE.PointsMaterial({
+    size: 0.075,
+    map: spriteTex,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true
+  });
+  const tree = new THREE.Points(treeGeo, treeMat);
+  scene.add(tree);
+
+  // ---------- 底部光环粒子 ----------
+  const RING = 320;
+  const ringPos = new Float32Array(RING * 3);
+  const ringCol = new Float32Array(RING * 3);
+  for (let i = 0; i < RING; i++) {
+    const a = (i / RING) * Math.PI * 2;
+    const r = TREE_RADIUS + 0.25 + Math.random() * 0.4;
+    ringPos[i * 3] = Math.cos(a) * r;
+    ringPos[i * 3 + 1] = 0.05;
+    ringPos[i * 3 + 2] = Math.sin(a) * r;
+    ringCol[i * 3] = 0.2; ringCol[i * 3 + 1] = 0.5; ringCol[i * 3 + 2] = 1;
+  }
+  const ringGeo = new THREE.BufferGeometry();
+  ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+  ringGeo.setAttribute('color', new THREE.BufferAttribute(ringCol, 3));
+  const ring = new THREE.Points(ringGeo, new THREE.PointsMaterial({
+    size: 0.06, map: spriteTex, vertexColors: true, transparent: true,
+    depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  scene.add(ring);
+
+  // ---------- 树顶星 ----------
+  const starGeo = new THREE.BufferGeometry();
+  const starPos = new Float32Array([0, TREE_HEIGHT + 0.25, 0]);
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const star = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    size: 0.35, map: spriteTex, color: 0xffffff, transparent: true,
+    depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  scene.add(star);
+
+  // ---------- 飘雪 ----------
+  const SNOW = 1100;
+  const snowPos = new Float32Array(SNOW * 3);
+  const snowSpeed = new Float32Array(SNOW);
+  for (let i = 0; i < SNOW; i++) {
+    snowPos[i * 3] = (Math.random() - 0.5) * 24;
+    snowPos[i * 3 + 1] = Math.random() * 12;
+    snowPos[i * 3 + 2] = (Math.random() - 0.5) * 24;
+    snowSpeed[i] = 0.3 + Math.random() * 0.7;
+  }
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({
+    size: 0.05, map: spriteTex, color: 0x9cc8ff, transparent: true, opacity: 0.7,
+    depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  scene.add(snow);
+
+  // ---------- 动画 ----------
+  const clock = new THREE.Clock();
+  const waveSpeed = 0.28; // 光浪爬升速度
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const time = clock.getElapsedTime();
+
+    // 光浪相位：0 → 1 循环
+    const wave = (time * waveSpeed) % 1;
+
+    const pos = treeGeo.attributes.position.array;
+    const col = treeGeo.attributes.color.array;
+
+    for (let i = 0; i < COUNT; i++) {
+      // 光浪：距离当前波峰越近越亮
+      let d = Math.abs(phase[i] - wave);
+      d = Math.min(d, 1 - d);
+      const glow = Math.max(0, 1 - d * 3.2);
+      // 闪烁
+      const tw = 0.55 + 0.45 * Math.sin(time * 2.2 + flicker[i]);
+      const brightness = (0.35 + glow * 1.4) * tw;
+
+      const bi = i * 3;
+      col[bi]     = Math.min(1, baseColors[bi]     * brightness);
+      col[bi + 1] = Math.min(1, baseColors[bi + 1] * brightness);
+      col[bi + 2] = Math.min(1, baseColors[bi + 2] * brightness);
+    }
+    treeGeo.attributes.color.needsUpdate = true;
+
+    // 树身轻微摆动
+    tree.rotation.y = time * 0.05;
+    ring.rotation.y = -time * 0.08;
+
+    // 树顶星脉动
+    const s = 0.3 + 0.12 * Math.sin(time * 3);
+    star.material.size = s;
+
+    // 飘雪下落 + 左右摆动
+    for (let i = 0; i < SNOW; i++) {
+      snowPos[i * 3 + 1] -= snowSpeed[i] * 0.012;
+      snowPos[i * 3] += Math.sin(time + i) * 0.0015;
+      if (snowPos[i * 3 + 1] < 0) {
+        snowPos[i * 3 + 1] = 12;
+        snowPos[i * 3] = (Math.random() - 0.5) * 24;
+        snowPos[i * 3 + 2] = (Math.random() - 0.5) * 24;
+      }
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+
+  // ---------- 自适应 ----------
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ---------- 背景音乐（本地选择 mp3，不内嵌版权音频） ----------
+  const audio = document.getElementById('bgm');
+  const audioFile = document.getElementById('audioFile');
+  document.getElementById('musicBtn').addEventListener('click', () => audioFile.click());
+  audioFile.addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    audio.src = URL.createObjectURL(f);
+    audio.play().catch(() => {});
+  });
+})();
+</script>
+</body>
+</html>
